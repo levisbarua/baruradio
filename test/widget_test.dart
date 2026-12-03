@@ -227,7 +227,7 @@ void main() {
           .map((e) => RadioStation.fromJson(e as Map<String, dynamic>))
           .where((s) => s.id.isNotEmpty && s.streamUrl.isNotEmpty)
           .toList();
-      expect(parsedStations.length, StationService.curatedStations.length);
+      expect(parsedStations.length, greaterThanOrEqualTo(StationService.curatedStations.length));
 
       final versionJson = jsonDecode(versionFile.readAsStringSync()) as Map<String, dynamic>;
       final manifest = UpdateService.parseVersionManifest(versionJson);

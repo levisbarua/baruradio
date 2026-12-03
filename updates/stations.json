@@ -1,6 +1,6 @@
 {
-  "catalogVersion": 1,
-  "updatedAt": "2026-12-03T04:59:31Z",
+  "catalogVersion": 2,
+  "updatedAt": "2026-12-03T05:21:15Z",
   "deletedIds": [],
   "stations": [
     {
@@ -570,6 +570,24 @@
       "homepage": "https://www.npr.org",
       "assetLogo": "assets/logos/npr-program.png",
       "description": "National Public Radio: breaking news, analysis, podcasts, and culture."
+    },
+    {
+      "id": "ke-at254-radio",
+      "name": "At254 Radio",
+      "genre": "Kenyan / Urban / Hits",
+      "country": "Kenya",
+      "bitrate": "192 kbps",
+      "streamUrl": "https://s127.radiolize.com/radio/8100/radio.mp3",
+      "description": "High-bitrate Kenyan urban music and entertainment."
+    },
+    {
+      "id": "ke-kenya1-fm",
+      "name": "KENYA1 FM",
+      "genre": "Talk / Comedy / Music",
+      "country": "Kenya",
+      "bitrate": "128 kbps",
+      "streamUrl": "https://stream.zeno.fm/cmgkmed5u18uv",
+      "description": "Kenyan comedy, talk shows, news, and music mix."
     }
   ]
 }
