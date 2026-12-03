@@ -1,0 +1,284 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import '../models/station.dart';
+
+class RecordedClip {
+  final File file;
+  final String displayName;
+  final int sizeBytes;
+  final DateTime modifiedAt;
+
+  const RecordedClip({
+    required this.file,
+    required this.displayName,
+    required this.sizeBytes,
+    required this.modifiedAt,
+  });
+
+  String get formattedSize {
+    if (sizeBytes < 1024) return '$sizeBytes B';
+    if (sizeBytes < 1024 * 1024) {
+      return '${(sizeBytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+}
+
+class RecordingService extends ChangeNotifier {
+  static final RecordingService _instance = RecordingService._internal();
+  factory RecordingService() => _instance;
+  RecordingService._internal();
+
+  bool _isRecording = false;
+  RadioStation? _recordingStation;
+  DateTime? _recordingStart;
+  int _recordedBytes = 0;
+  String? _errorMessage;
+  Timer? _ticker;
+  http.Client? _client;
+  IOSink? _sink;
+  File? _activeFile;
+  List<RecordedClip> _clips = [];
+
+  bool get isRecording => _isRecording;
+  RadioStation? get recordingStation => _recordingStation;
+  int get recordedBytes => _recordedBytes;
+  String? get errorMessage => _errorMessage;
+  List<RecordedClip> get clips => _clips;
+
+  Duration get recordingDuration => _recordingStart != null
+      ? DateTime.now().difference(_recordingStart!)
+      : Duration.zero;
+
+  Future<Directory> _getRecordingsDir() async {
+    final base = await getApplicationDocumentsDirectory();
+    final dir = Directory('${base.path}/recordings');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  Future<void> loadRecordings() async {
+    try {
+      final dir = await _getRecordingsDir();
+      final entries = await dir.list().toList();
+      final loaded = <RecordedClip>[];
+
+      for (final entity in entries) {
+        if (entity is File) {
+          final stat = await entity.stat();
+          if (stat.size <= 0) continue;
+          final rawName = entity.uri.pathSegments.isNotEmpty
+              ? entity.uri.pathSegments.last
+              : 'recording';
+          final cleanTitle = rawName
+              .replaceAll(RegExp(r'\.(mp3|aac|ts)$', caseSensitive: false), '')
+              .replaceAll('_', ' ');
+          loaded.add(
+            RecordedClip(
+              file: entity,
+              displayName: cleanTitle,
+              sizeBytes: stat.size,
+              modifiedAt: stat.modified,
+            ),
+          );
+        }
+      }
+
+      loaded.sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
+      _clips = loaded;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> startRecording(RadioStation station) async {
+    if (_isRecording) {
+      await stopRecording();
+    }
+
+    _errorMessage = null;
+    _recordedBytes = 0;
+    _recordingStation = station;
+    _recordingStart = DateTime.now();
+    _isRecording = true;
+    notifyListeners();
+
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      notifyListeners();
+    });
+
+    try {
+      final dir = await _getRecordingsDir();
+      final safeName = station.name
+          .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), '');
+      final now = DateTime.now();
+      final stamp =
+          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
+
+      final isHls = station.streamUrl.toLowerCase().contains('.m3u8');
+      final ext = isHls ? 'ts' : (station.streamUrl.toLowerCase().contains('aac') ? 'aac' : 'mp3');
+      _activeFile = File('${dir.path}/${safeName.isEmpty ? 'Radio' : safeName}_$stamp.$ext');
+      _sink = _activeFile!.openWrite();
+      _client = http.Client();
+
+      if (isHls) {
+        unawaited(_recordHlsStream(station.streamUrl));
+      } else {
+        unawaited(_recordDirectStream(station.streamUrl));
+      }
+    } catch (e) {
+      _errorMessage = 'Could not start recording: $e';
+      await stopRecording();
+    }
+  }
+
+  Future<void> _recordDirectStream(String url) async {
+    try {
+      final request = http.Request('GET', Uri.parse(url));
+      request.headers['User-Agent'] = 'Baruradio/1.0';
+      // Do not request ICY inline metadata so audio file stays pure MP3/AAC
+      request.headers['Icy-MetaData'] = '0';
+
+      final client = _client;
+      if (client == null) return;
+      final response = await client.send(request).timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
+
+      await for (final chunk in response.stream) {
+        final sink = _sink;
+        if (!_isRecording || sink == null) break;
+        sink.add(chunk);
+        _recordedBytes += chunk.length;
+      }
+    } catch (e) {
+      if (_isRecording) {
+        _errorMessage = 'Recording interrupted: $e';
+        await stopRecording();
+      }
+    }
+  }
+
+  Future<void> _recordHlsStream(String playlistUrl) async {
+    final seenSegments = <String>{};
+    try {
+      String targetUrl = playlistUrl;
+
+      while (_isRecording) {
+        final client = _client;
+        if (client == null) break;
+        final resp = await client
+            .get(Uri.parse(targetUrl), headers: {'User-Agent': 'Baruradio/1.0'})
+            .timeout(const Duration(seconds: 10));
+        if (resp.statusCode != 200) {
+          throw Exception('HLS HTTP ${resp.statusCode}');
+        }
+
+        final lines = resp.body.split(RegExp(r'\r?\n')).map((l) => l.trim()).toList();
+        if (lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'))) {
+          final nextUriLine = lines.firstWhere(
+            (l) => l.isNotEmpty && !l.startsWith('#'),
+            orElse: () => '',
+          );
+          if (nextUriLine.isNotEmpty) {
+            targetUrl = Uri.parse(targetUrl).resolve(nextUriLine).toString();
+            continue;
+          }
+        }
+
+        final segmentLines = lines.where((l) => l.isNotEmpty && !l.startsWith('#')).toList();
+        for (final seg in segmentLines) {
+          if (!_isRecording) break;
+          final segUrl = Uri.parse(targetUrl).resolve(seg).toString();
+          if (seenSegments.contains(segUrl)) continue;
+          seenSegments.add(segUrl);
+          if (seenSegments.length > 100) {
+            seenSegments.remove(seenSegments.first);
+          }
+
+          final activeClient = _client;
+          if (activeClient == null) break;
+          final segResp = await activeClient
+              .get(Uri.parse(segUrl), headers: {'User-Agent': 'Baruradio/1.0'})
+              .timeout(const Duration(seconds: 10));
+          final sink = _sink;
+          if (!_isRecording || sink == null) break;
+          if (segResp.statusCode == 200 && segResp.bodyBytes.isNotEmpty) {
+            sink.add(segResp.bodyBytes);
+            _recordedBytes += segResp.bodyBytes.length;
+          }
+        }
+
+        await Future.delayed(const Duration(seconds: 3));
+      }
+    } catch (e) {
+      if (_isRecording) {
+        _errorMessage = 'HLS recording interrupted: $e';
+        await stopRecording();
+      }
+    }
+  }
+
+  Future<RecordedClip?> stopRecording() async {
+    if (!_isRecording) return null;
+
+    _isRecording = false;
+    _ticker?.cancel();
+    _ticker = null;
+
+    final sink = _sink;
+    _sink = null;
+    try {
+      await sink?.flush();
+      await sink?.close();
+    } catch (_) {}
+
+    final client = _client;
+    _client = null;
+    try {
+      client?.close();
+    } catch (_) {}
+
+    final file = _activeFile;
+    _activeFile = null;
+    _recordingStation = null;
+    _recordingStart = null;
+
+    RecordedClip? savedClip;
+    if (file != null && await file.exists()) {
+      final stat = await file.stat();
+      if (stat.size > 0) {
+        savedClip = RecordedClip(
+          file: file,
+          displayName: file.uri.pathSegments.last,
+          sizeBytes: stat.size,
+          modifiedAt: stat.modified,
+        );
+      } else {
+        try {
+          await file.delete();
+        } catch (_) {}
+      }
+    }
+
+    await loadRecordings();
+    notifyListeners();
+    return savedClip;
+  }
+
+  Future<void> deleteRecording(RecordedClip clip) async {
+    try {
+      if (await clip.file.exists()) {
+        await clip.file.delete();
+      }
+    } catch (_) {}
+    await loadRecordings();
+  }
+}
