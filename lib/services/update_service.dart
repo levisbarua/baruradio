@@ -339,6 +339,9 @@ class UpdateService extends ChangeNotifier {
   }
 
   Future<RemoteReleaseInfo?> checkForAppUpdate() async {
+    if (_apkPhase == ApkUpdatePhase.downloading || _apkPhase == ApkUpdatePhase.checking) {
+      return _availableUpdate;
+    }
     _apkPhase = ApkUpdatePhase.checking;
     _apkStatus = 'Checking GitHub for new Baruradio builds...';
     notifyListeners();
@@ -480,7 +483,22 @@ class UpdateService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> refreshInstallPermissionState() async {
+    if (_apkPhase != ApkUpdatePhase.needsPermission) return;
+    final allowed = await canInstallApkPackages();
+    if (allowed) {
+      _apkPhase = ApkUpdatePhase.idle;
+      _apkStatus = _availableUpdate != null
+          ? 'Permission granted — tap Install Now for ${_availableUpdate!.version.displayLabel}'
+          : 'Install permission granted';
+      notifyListeners();
+    }
+  }
+
   Future<void> downloadAndInstallUpdate() async {
+    if (_apkPhase == ApkUpdatePhase.downloading || _apkPhase == ApkUpdatePhase.checking) {
+      return;
+    }
     final release = _availableUpdate;
     if (release == null) return;
 

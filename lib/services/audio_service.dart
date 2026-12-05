@@ -58,6 +58,15 @@ class RadioAudioManager extends ChangeNotifier {
   Timer? _sleepTimer;
   Timer? _countdownTicker;
   DateTime? _sleepEndTime;
+  int _sleepFadeGeneration = 0;
+  bool _isFadingOut = false;
+
+  // Stream Subscriptions
+  StreamSubscription<void>? _noisySub;
+  StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
+  StreamSubscription<IcyMetadata?>? _icySub;
+  StreamSubscription<PlayerState>? _playerStateSub;
+  StreamSubscription<PlaybackEvent>? _playbackEventSub;
 
   RadioStation? get currentStation => _currentStation;
   bool get isPlaying => _isPlaying;
@@ -90,7 +99,7 @@ class RadioAudioManager extends ChangeNotifier {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
 
-      session.becomingNoisyEventStream.listen((_) {
+      _noisySub = session.becomingNoisyEventStream.listen((_) {
         if (_isPlaying) {
           _shouldBePlaying = false;
           _cancelReconnect();
@@ -98,7 +107,7 @@ class RadioAudioManager extends ChangeNotifier {
         }
       });
 
-      session.interruptionEventStream.listen((event) {
+      _interruptionSub = session.interruptionEventStream.listen((event) {
         if (event.begin) {
           switch (event.type) {
             case AudioInterruptionType.duck:
@@ -130,7 +139,7 @@ class RadioAudioManager extends ChangeNotifier {
         }
       });
 
-      _player.icyMetadataStream.listen((metadata) {
+      _icySub = _player.icyMetadataStream.listen((metadata) {
         final rawTitle = metadata?.info?.title?.trim();
         if (rawTitle != null && rawTitle.isNotEmpty && !_isPlayingLocalFile) {
           if (_nowPlayingTitle != rawTitle) {
@@ -140,7 +149,7 @@ class RadioAudioManager extends ChangeNotifier {
         }
       });
 
-      _player.playerStateStream.listen((state) {
+      _playerStateSub = _player.playerStateStream.listen((state) {
         _isPlaying = state.playing;
         _isBuffering = state.processingState == ProcessingState.buffering ||
             state.processingState == ProcessingState.loading;
@@ -165,7 +174,7 @@ class RadioAudioManager extends ChangeNotifier {
         notifyListeners();
       });
 
-      _player.playbackEventStream.listen(
+      _playbackEventSub = _player.playbackEventStream.listen(
         (event) {},
         onError: (Object e, StackTrace stackTrace) {
           if (_shouldBePlaying && !_isPlayingLocalFile && !_pausedByInterruption) {
@@ -337,6 +346,7 @@ class RadioAudioManager extends ChangeNotifier {
     }
 
     _cancelReconnect();
+    _abortSleepFadeIfActive();
     _reconnectAttempts = 0;
     _pausedByInterruption = false;
     _isPlayingLocalFile = false;
@@ -358,6 +368,7 @@ class RadioAudioManager extends ChangeNotifier {
 
   Future<void> playLocalRecording(String filePath, String title) async {
     _cancelReconnect();
+    _abortSleepFadeIfActive();
     _reconnectAttempts = 0;
     _pausedByInterruption = false;
     _isPlayingLocalFile = true;
@@ -408,6 +419,7 @@ class RadioAudioManager extends ChangeNotifier {
       _cancelReconnect();
       await _player.pause();
     } else {
+      _abortSleepFadeIfActive();
       _shouldBePlaying = true;
       _pausedByInterruption = false;
       _reconnectAttempts = 0;
@@ -429,10 +441,19 @@ class RadioAudioManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _abortSleepFadeIfActive() {
+    _sleepFadeGeneration++;
+    if (_isFadingOut) {
+      _isFadingOut = false;
+      _player.setVolume(_volume);
+    }
+  }
+
   void setSleepTimer(int minutes) {
     if (minutes <= 0) {
       _sleepTimer?.cancel();
       _countdownTicker?.cancel();
+      _abortSleepFadeIfActive();
       _sleepEndTime = null;
       notifyListeners();
       return;
@@ -452,6 +473,8 @@ class RadioAudioManager extends ChangeNotifier {
   void _scheduleSleepDuration(Duration duration) {
     _sleepTimer?.cancel();
     _countdownTicker?.cancel();
+    _abortSleepFadeIfActive();
+    final fadeGen = _sleepFadeGeneration;
 
     _sleepEndTime = DateTime.now().add(duration);
     notifyListeners();
@@ -465,14 +488,24 @@ class RadioAudioManager extends ChangeNotifier {
     });
 
     _sleepTimer = Timer(duration, () async {
+      _isFadingOut = true;
       _shouldBePlaying = false;
       _cancelReconnect();
       double v = _volume;
       for (int i = 0; i < 6; i++) {
         await Future.delayed(const Duration(milliseconds: 500));
+        if (fadeGen != _sleepFadeGeneration) {
+          _isFadingOut = false;
+          return;
+        }
         v = (v - 0.15).clamp(0.0, 1.0);
         await _player.setVolume(v);
       }
+      if (fadeGen != _sleepFadeGeneration) {
+        _isFadingOut = false;
+        return;
+      }
+      _isFadingOut = false;
       await _player.pause();
       await _player.setVolume(_volume);
       _sleepEndTime = null;
@@ -486,6 +519,11 @@ class RadioAudioManager extends ChangeNotifier {
     _watchdogTimer?.cancel();
     _sleepTimer?.cancel();
     _countdownTicker?.cancel();
+    _noisySub?.cancel();
+    _interruptionSub?.cancel();
+    _icySub?.cancel();
+    _playerStateSub?.cancel();
+    _playbackEventSub?.cancel();
     _player.dispose();
     super.dispose();
   }

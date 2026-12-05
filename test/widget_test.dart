@@ -7,6 +7,7 @@ import 'package:radio_app/services/recording_service.dart';
 import 'package:radio_app/services/station_service.dart';
 import 'package:radio_app/services/update_service.dart';
 import 'package:radio_app/widgets/station_logo.dart';
+import 'package:radio_app/widgets/updates_modal.dart';
 import 'package:radio_app/widgets/visualizer_bars.dart';
 
 void main() {
@@ -235,6 +236,35 @@ void main() {
       expect(manifest!.version.versionName, '1.1.0');
       expect(manifest.version.versionCode, 2);
       expect(manifest.apkUrl, startsWith('https://github.com/levisbarua/baruradio/'));
+    });
+
+    test('RecordingService.stopRecording handles concurrent idle calls safely', () async {
+      final recorder = RecordingService();
+      final results = await Future.wait([
+        recorder.stopRecording(),
+        recorder.stopRecording(),
+      ]);
+      expect(results, [null, null]);
+    });
+
+    testWidgets('UpdatesModal builds and handles app resume lifecycle safely',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: UpdatesModal(
+              currentStations: StationService.curatedStations,
+              onStationsUpdated: (_, _) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Online Updates'), findsOneWidget);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(find.text('Sync Stations Online'), findsOneWidget);
     });
   });
 }

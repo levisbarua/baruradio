@@ -63,22 +63,25 @@ class RadioAlarmService extends ChangeNotifier {
   Future<dynamic> _handleNativeCall(MethodCall call) async {
     if (call.method == 'onAlarmTriggered') {
       final sid = call.arguments as String?;
-      if (sid != null && sid.isNotEmpty) {
-        _triggerStationById(sid);
+      if (sid != null && sid.isNotEmpty && _enabled) {
+        _foregroundTimer?.cancel();
+        await _triggerStationById(sid);
       }
     }
   }
 
   Future<void> _triggerStationById(String sid) async {
-    final custom = await StationService.loadCustomStations();
-    final favs = await StationService.loadFavorites();
-    final station = StationService.findStationById(sid, [...custom, ...favs]) ??
-        StationService.curatedStations.first;
-
+    _foregroundTimer?.cancel();
     _enabled = false;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_enabledKey, false);
     notifyListeners();
+
+    await StationService.loadEffectiveCuratedStations();
+    final custom = await StationService.loadCustomStations();
+    final favs = await StationService.loadFavorites();
+    final station = StationService.findStationById(sid, [...custom, ...favs]) ??
+        StationService.curatedStations.first;
 
     await RadioAudioManager().playStation(station);
     onAlarmTriggered?.call(station);

@@ -42,6 +42,8 @@ class RecordingService extends ChangeNotifier {
   IOSink? _sink;
   File? _activeFile;
   List<RecordedClip> _clips = [];
+  int _recordingGeneration = 0;
+  Future<RecordedClip?>? _stoppingFuture;
 
   bool get isRecording => _isRecording;
   RadioStation? get recordingStation => _recordingStation;
@@ -96,10 +98,14 @@ class RecordingService extends ChangeNotifier {
   }
 
   Future<void> startRecording(RadioStation station) async {
+    if (_stoppingFuture != null) {
+      await _stoppingFuture;
+    }
     if (_isRecording) {
       await stopRecording();
     }
 
+    final recGen = ++_recordingGeneration;
     _errorMessage = null;
     _recordedBytes = 0;
     _recordingStation = station;
@@ -114,6 +120,7 @@ class RecordingService extends ChangeNotifier {
 
     try {
       final dir = await _getRecordingsDir();
+      if (recGen != _recordingGeneration || !_isRecording) return;
       final safeName = station.name
           .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
           .replaceAll(RegExp(r'^_+|_+$'), '');
@@ -128,17 +135,19 @@ class RecordingService extends ChangeNotifier {
       _client = http.Client();
 
       if (isHls) {
-        unawaited(_recordHlsStream(station.streamUrl));
+        unawaited(_recordHlsStream(station.streamUrl, recGen));
       } else {
-        unawaited(_recordDirectStream(station.streamUrl));
+        unawaited(_recordDirectStream(station.streamUrl, recGen));
       }
     } catch (e) {
-      _errorMessage = 'Could not start recording: $e';
-      await stopRecording();
+      if (recGen == _recordingGeneration) {
+        _errorMessage = 'Could not start recording: $e';
+        await stopRecording();
+      }
     }
   }
 
-  Future<void> _recordDirectStream(String url) async {
+  Future<void> _recordDirectStream(String url, int recGen) async {
     try {
       final request = http.Request('GET', Uri.parse(url));
       request.headers['User-Agent'] = 'Baruradio/1.0';
@@ -146,7 +155,7 @@ class RecordingService extends ChangeNotifier {
       request.headers['Icy-MetaData'] = '0';
 
       final client = _client;
-      if (client == null) return;
+      if (client == null || recGen != _recordingGeneration) return;
       final response = await client.send(request).timeout(const Duration(seconds: 12));
       if (response.statusCode != 200) {
         throw Exception('HTTP ${response.statusCode}');
@@ -154,29 +163,30 @@ class RecordingService extends ChangeNotifier {
 
       await for (final chunk in response.stream) {
         final sink = _sink;
-        if (!_isRecording || sink == null) break;
+        if (!_isRecording || recGen != _recordingGeneration || sink == null) break;
         sink.add(chunk);
         _recordedBytes += chunk.length;
       }
     } catch (e) {
-      if (_isRecording) {
+      if (_isRecording && recGen == _recordingGeneration) {
         _errorMessage = 'Recording interrupted: $e';
         await stopRecording();
       }
     }
   }
 
-  Future<void> _recordHlsStream(String playlistUrl) async {
+  Future<void> _recordHlsStream(String playlistUrl, int recGen) async {
     final seenSegments = <String>{};
     try {
       String targetUrl = playlistUrl;
 
-      while (_isRecording) {
+      while (_isRecording && recGen == _recordingGeneration) {
         final client = _client;
         if (client == null) break;
         final resp = await client
             .get(Uri.parse(targetUrl), headers: {'User-Agent': 'Baruradio/1.0'})
             .timeout(const Duration(seconds: 10));
+        if (!_isRecording || recGen != _recordingGeneration) break;
         if (resp.statusCode != 200) {
           throw Exception('HLS HTTP ${resp.statusCode}');
         }
@@ -195,7 +205,7 @@ class RecordingService extends ChangeNotifier {
 
         final segmentLines = lines.where((l) => l.isNotEmpty && !l.startsWith('#')).toList();
         for (final seg in segmentLines) {
-          if (!_isRecording) break;
+          if (!_isRecording || recGen != _recordingGeneration) break;
           final segUrl = Uri.parse(targetUrl).resolve(seg).toString();
           if (seenSegments.contains(segUrl)) continue;
           seenSegments.add(segUrl);
@@ -204,12 +214,12 @@ class RecordingService extends ChangeNotifier {
           }
 
           final activeClient = _client;
-          if (activeClient == null) break;
+          if (activeClient == null || recGen != _recordingGeneration) break;
           final segResp = await activeClient
               .get(Uri.parse(segUrl), headers: {'User-Agent': 'Baruradio/1.0'})
               .timeout(const Duration(seconds: 10));
           final sink = _sink;
-          if (!_isRecording || sink == null) break;
+          if (!_isRecording || recGen != _recordingGeneration || sink == null) break;
           if (segResp.statusCode == 200 && segResp.bodyBytes.isNotEmpty) {
             sink.add(segResp.bodyBytes);
             _recordedBytes += segResp.bodyBytes.length;
@@ -219,16 +229,25 @@ class RecordingService extends ChangeNotifier {
         await Future.delayed(const Duration(seconds: 3));
       }
     } catch (e) {
-      if (_isRecording) {
+      if (_isRecording && recGen == _recordingGeneration) {
         _errorMessage = 'HLS recording interrupted: $e';
         await stopRecording();
       }
     }
   }
 
-  Future<RecordedClip?> stopRecording() async {
-    if (!_isRecording) return null;
+  Future<RecordedClip?> stopRecording() {
+    if (_stoppingFuture != null) return _stoppingFuture!;
+    if (!_isRecording) return Future.value(null);
 
+    _stoppingFuture = _performStopRecording().whenComplete(() {
+      _stoppingFuture = null;
+    });
+    return _stoppingFuture!;
+  }
+
+  Future<RecordedClip?> _performStopRecording() async {
+    _recordingGeneration++;
     _isRecording = false;
     _ticker?.cancel();
     _ticker = null;

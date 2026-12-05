@@ -16,7 +16,7 @@ class UpdatesModal extends StatefulWidget {
   State<UpdatesModal> createState() => _UpdatesModalState();
 }
 
-class _UpdatesModalState extends State<UpdatesModal> {
+class _UpdatesModalState extends State<UpdatesModal> with WidgetsBindingObserver {
   final UpdateService _updater = UpdateService();
   late List<RadioStation> _stations;
   bool _editingRepo = false;
@@ -25,13 +25,22 @@ class _UpdatesModalState extends State<UpdatesModal> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _stations = widget.currentStations;
     _repoController = TextEditingController(text: _updater.githubRepo);
     _updater.init();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _updater.refreshInstallPermissionState();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _repoController.dispose();
     super.dispose();
   }
