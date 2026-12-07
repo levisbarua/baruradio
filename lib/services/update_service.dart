@@ -531,6 +531,17 @@ class UpdateService extends ChangeNotifier {
       partFile = File('$finalPath.part');
       final finalFile = File(finalPath);
 
+      try {
+        final cacheDir = Directory(dirPath);
+        if (await cacheDir.exists()) {
+          await for (final entity in cacheDir.list()) {
+            if (entity is File && entity.path != finalPath) {
+              await entity.delete();
+            }
+          }
+        }
+      } catch (_) {}
+
       final request = http.Request('GET', Uri.parse(release.apkUrl));
       request.headers['User-Agent'] = 'Baruradio-Updater';
       final response = await client.send(request).timeout(const Duration(seconds: 20));
@@ -543,7 +554,7 @@ class UpdateService extends ChangeNotifier {
       sink = partFile.openWrite();
       List<int>? headerBytes;
 
-      await for (final chunk in response.stream) {
+      await for (final chunk in response.stream.timeout(const Duration(seconds: 30))) {
         if (headerBytes == null && chunk.isNotEmpty) {
           headerBytes = chunk.take(4).toList();
         }
@@ -561,6 +572,10 @@ class UpdateService extends ChangeNotifier {
       await sink.flush();
       await sink.close();
       sink = null;
+
+      if (_totalBytes > 0 && _downloadedBytes != _totalBytes) {
+        throw Exception('Incomplete download ($_downloadedBytes / $_totalBytes bytes)');
+      }
 
       // Verify ZIP/APK magic bytes ("PK") so an error HTML page never reaches installer.
       if (headerBytes == null ||
