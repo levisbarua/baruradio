@@ -145,9 +145,40 @@ class _RecordingsModalState extends State<RecordingsModal> {
                               '${clip.formattedSize} • ${_formatDate(clip.modifiedAt)}',
                               style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
                             ),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171)),
-                              onPressed: () => _recorder.deleteRecording(clip),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Download to phone Music',
+                                  icon: const Icon(
+                                    Icons.download_rounded,
+                                    color: Color(0xFF38BDF8),
+                                  ),
+                                  onPressed: () async {
+                                    final savedPath = await _recorder.exportClipToPhoneMusic(clip);
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          savedPath != null
+                                              ? 'Saved to $savedPath'
+                                              : 'Could not export audio',
+                                        ),
+                                        backgroundColor: savedPath != null
+                                            ? const Color(0xFF2563EB)
+                                            : const Color(0xFF334155),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: Color(0xFFF87171),
+                                  ),
+                                  onPressed: () => _recorder.deleteRecording(clip),
+                                ),
+                              ],
                             ),
                           ),
                         );

@@ -2,6 +2,7 @@ package com.pulseradio.radio_app
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -11,6 +12,8 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
@@ -18,14 +21,17 @@ import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileInputStream
 
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.pulseradio.radio_app/alarm"
     private val updaterChannelName = "com.pulseradio.radio_app/updater"
     private val networkChannelName = "com.pulseradio.radio_app/network"
+    private val storageChannelName = "com.pulseradio.radio_app/storage"
     private var methodChannel: MethodChannel? = null
     private var updaterChannel: MethodChannel? = null
     private var networkChannel: MethodChannel? = null
+    private var storageChannel: MethodChannel? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var pendingAlarmStationId: String? = null
@@ -160,6 +166,68 @@ class MainActivity : AudioServiceActivity() {
             }
         }
         registerNetworkMonitor()
+
+        storageChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, storageChannelName)
+        storageChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "exportAudioToMusic" -> {
+                    val filePath = call.argument<String>("filePath")
+                    val displayName = call.argument<String>("displayName")
+                    val mimeType = call.argument<String>("mimeType") ?: "audio/mpeg"
+                    if (filePath.isNullOrEmpty() || displayName.isNullOrEmpty()) {
+                        result.error("INVALID_ARGS", "Missing filePath or displayName", null)
+                        return@setMethodCallHandler
+                    }
+                    val srcFile = File(filePath)
+                    if (!srcFile.exists()) {
+                        result.error("FILE_MISSING", "Audio file not found", null)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        try {
+                            val savedLocation = saveAudioToMusicFolder(srcFile, displayName, mimeType)
+                            runOnUiThread { result.success(savedLocation) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("EXPORT_ERROR", e.message, null) }
+                        }
+                    }.start()
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun saveAudioToMusicFolder(srcFile: File, displayName: String, mimeType: String): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/Baruradio")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Could not create MediaStore entry")
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    FileInputStream(srcFile).use { input ->
+                        input.copyTo(out)
+                    }
+                } ?: throw IllegalStateException("Could not open MediaStore output stream")
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                return "Music/Baruradio/$displayName"
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        }
+        val baseDir = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
+        val outDir = File(baseDir, "Baruradio").apply { mkdirs() }
+        val dstFile = File(outDir, displayName)
+        srcFile.copyTo(dstFile, overwrite = true)
+        return dstFile.absolutePath
     }
 
     override fun onDestroy() {

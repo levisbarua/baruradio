@@ -2,10 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:radio_app/models/station.dart';
+import 'package:radio_app/services/played_tracks_service.dart';
 import 'package:radio_app/services/recording_service.dart';
 import 'package:radio_app/services/station_service.dart';
 import 'package:radio_app/services/update_service.dart';
+import 'package:radio_app/widgets/download_audio_modal.dart';
+import 'package:radio_app/widgets/played_tracks_modal.dart';
 import 'package:radio_app/widgets/station_logo.dart';
 import 'package:radio_app/widgets/updates_modal.dart';
 import 'package:radio_app/widgets/visualizer_bars.dart';
@@ -266,6 +270,56 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(find.text('Sync Stations Online'), findsOneWidget);
+    });
+  });
+
+  group('Music Played and Download Audio', () {
+    test('PlayedTracksService logs meaningful tracks and avoids back-to-back duplicates', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      final service = PlayedTracksService();
+      await service.clearHistory();
+      final station = StationService.curatedStations.first;
+
+      expect(await service.recordTrack(title: 'live', station: station), isFalse);
+      expect(await service.recordTrack(title: 'Sauti Sol - Suzanna', station: station), isTrue);
+      expect(await service.recordTrack(title: 'Sauti Sol - Suzanna', station: station), isFalse);
+
+      expect(service.tracks.length, 1);
+      expect(service.tracks.first.displayArtist, 'Sauti Sol');
+      expect(service.tracks.first.displayTrack, 'Suzanna');
+    });
+
+    test('RecordingService.inferAudioExtension resolves extensions from headers and URLs', () {
+      expect(RecordingService.inferAudioExtension('https://x.com/a', 'audio/mpeg'), 'mp3');
+      expect(RecordingService.inferAudioExtension('https://x.com/track.m4a'), 'm4a');
+      expect(RecordingService.inferAudioExtension('https://x.com/clip.ogg'), 'ogg');
+      expect(RecordingService.inferAudioExtension('https://x.com/audio', 'audio/aac'), 'aac');
+    });
+
+    testWidgets('PlayedTracksModal and DownloadAudioModal build cleanly', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlayedTracksModal(
+              availableStations: StationService.curatedStations,
+              onPlayStation: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Music Played'), findsOneWidget);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: DownloadAudioModal(),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Download Audio'), findsWidgets);
     });
   });
 }

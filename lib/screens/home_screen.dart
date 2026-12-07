@@ -3,12 +3,15 @@ import 'package:flutter/material.dart';
 import '../models/station.dart';
 import '../services/alarm_service.dart';
 import '../services/audio_service.dart';
+import '../services/played_tracks_service.dart';
 import '../services/recording_service.dart';
 import '../services/station_service.dart';
 import '../services/update_service.dart';
 import '../widgets/alarm_modal.dart';
+import '../widgets/download_audio_modal.dart';
 import '../widgets/equalizer_modal.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/played_tracks_modal.dart';
 import '../widgets/recordings_modal.dart';
 import '../widgets/sleep_timer_modal.dart';
 import '../widgets/station_logo.dart';
@@ -29,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   final RecordingService _recorder = RecordingService();
   final RadioAlarmService _alarm = RadioAlarmService();
   final UpdateService _updater = UpdateService();
+  final PlayedTracksService _playedTracks = PlayedTracksService();
   final TextEditingController _searchController = TextEditingController();
 
   List<RadioStation> _curatedStations = [];
@@ -96,6 +100,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     _recentStations = await StationService.loadRecentStations();
     final lastStation = await StationService.loadLastStation();
     await _updater.init();
+    await _playedTracks.init();
 
     final launchedByAlarm = await _alarm.init(onTriggered: (station) {
       if (!mounted) return;
@@ -144,6 +149,27 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           }
         },
       ),
+    );
+  }
+
+  void _openPlayedTracksModal() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => PlayedTracksModal(
+        availableStations: [..._favorites, ..._curatedStations, ..._customStations],
+        onPlayStation: (station) => _audio.playStation(station),
+      ),
+    );
+  }
+
+  void _openDownloadAudioModal() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => const DownloadAudioModal(),
     );
   }
 
@@ -493,6 +519,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   isScrollControlled: true,
                   builder: (_) => const RecordingsModal(),
                 );
+              } else if (val == 'played') {
+                _openPlayedTracksModal();
+              } else if (val == 'download') {
+                _openDownloadAudioModal();
               } else if (val == 'custom') {
                 _showAddCustomDialog();
               } else if (val == 'updates') {
@@ -500,6 +530,26 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               }
             },
             itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'played',
+                child: Row(
+                  children: [
+                    Icon(Icons.queue_music_rounded, color: Color(0xFF38BDF8), size: 20),
+                    SizedBox(width: 10),
+                    Text('Music Played', style: TextStyle(color: Colors.white)),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'download',
+                child: Row(
+                  children: [
+                    Icon(Icons.download_for_offline_rounded, color: Color(0xFF3B82F6), size: 20),
+                    SizedBox(width: 10),
+                    Text('Download Audio', style: TextStyle(color: Colors.white)),
+                  ],
+                ),
+              ),
               const PopupMenuItem(
                 value: 'recordings',
                 child: Row(
@@ -1045,6 +1095,64 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                         onPressed: () => _playRelativeStation(1),
                       ),
                     ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              // Music Played & Download Audio Action Bar
+              Row(
+                children: [
+                  Expanded(
+                    child: AnimatedBuilder(
+                      animation: _playedTracks,
+                      builder: (context, _) {
+                        final count = _playedTracks.tracks.length;
+                        return OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            backgroundColor: Colors.white.withAlpha(10),
+                            side: BorderSide(color: Colors.white.withAlpha(30)),
+                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: _openPlayedTracksModal,
+                          icon: const Icon(
+                            Icons.queue_music_rounded,
+                            color: Color(0xFF38BDF8),
+                            size: 17,
+                          ),
+                          label: Text(
+                            count > 0 ? 'Music Played ($count)' : 'Music Played',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF2563EB).withAlpha(220),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: _openDownloadAudioModal,
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: const Text(
+                        'Download Audio',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ),
                 ],
               ),

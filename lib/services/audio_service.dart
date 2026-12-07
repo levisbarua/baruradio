@@ -6,6 +6,7 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/station.dart';
+import 'played_tracks_service.dart';
 import 'station_service.dart';
 
 class RadioAudioManager extends ChangeNotifier {
@@ -104,6 +105,7 @@ class RadioAudioManager extends ChangeNotifier {
 
   Future<void> _initAudio() async {
     _networkChannel.setMethodCallHandler(_handleNetworkCall);
+    PlayedTracksService().init();
     try {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
@@ -151,6 +153,10 @@ class RadioAudioManager extends ChangeNotifier {
       _icySub = _player.icyMetadataStream.listen((metadata) {
         final rawTitle = metadata?.info?.title?.trim();
         if (rawTitle != null && rawTitle.isNotEmpty && !_isPlayingLocalFile) {
+          final station = _currentStation;
+          if (station != null) {
+            PlayedTracksService().recordTrack(title: rawTitle, station: station);
+          }
           if (_nowPlayingTitle != rawTitle) {
             _nowPlayingTitle = rawTitle;
             notifyListeners();
