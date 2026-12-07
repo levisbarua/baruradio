@@ -19,15 +19,12 @@ class UpdatesModal extends StatefulWidget {
 class _UpdatesModalState extends State<UpdatesModal> with WidgetsBindingObserver {
   final UpdateService _updater = UpdateService();
   late List<RadioStation> _stations;
-  bool _editingRepo = false;
-  late TextEditingController _repoController;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _stations = widget.currentStations;
-    _repoController = TextEditingController(text: _updater.githubRepo);
     _updater.init();
   }
 
@@ -41,7 +38,6 @@ class _UpdatesModalState extends State<UpdatesModal> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _repoController.dispose();
     super.dispose();
   }
 
@@ -388,86 +384,6 @@ class _UpdatesModalState extends State<UpdatesModal> with WidgetsBindingObserver
                           ],
                         ],
                       ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 14),
-
-                // GitHub Source Configuration
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF000000),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white.withAlpha(20)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.code_rounded, color: Color(0xFF9CA3AF), size: 16),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'GitHub Source: ${_updater.githubRepo}',
-                              style: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 12),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () {
-                              setState(() {
-                                _editingRepo = !_editingRepo;
-                                _repoController.text = _updater.githubRepo;
-                              });
-                            },
-                            child: Text(
-                              _editingRepo ? 'Cancel' : 'Change',
-                              style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 12),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_editingRepo) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _repoController,
-                                style: const TextStyle(color: Colors.white, fontSize: 13),
-                                decoration: const InputDecoration(
-                                  hintText: 'username/baruradio',
-                                  hintStyle: TextStyle(color: Color(0xFF6B7280)),
-                                  isDense: true,
-                                  border: OutlineInputBorder(),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            FilledButton(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFF2563EB),
-                              ),
-                              onPressed: () async {
-                                final ok = await _updater.setGithubRepo(_repoController.text);
-                                if (!mounted) return;
-                                if (ok) {
-                                  setState(() => _editingRepo = false);
-                                } else {
-                                  ScaffoldMessenger.of(this.context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('Enter a valid GitHub repo like owner/baruradio'),
-                                    ),
-                                  );
-                                }
-                              },
-                              child: const Text('Save'),
-                            ),
-                          ],
-                        ),
-                      ],
                     ],
                   ),
                 ),

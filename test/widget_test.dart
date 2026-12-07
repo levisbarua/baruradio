@@ -261,6 +261,7 @@ void main() {
       );
       await tester.pump();
       expect(find.text('Online Updates'), findsOneWidget);
+      expect(find.textContaining('GitHub Source'), findsNothing);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
