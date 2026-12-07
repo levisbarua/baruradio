@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:audio_session/audio_session.dart';
@@ -48,11 +49,17 @@ class RadioAudioManager extends ChangeNotifier {
   void Function(List<RadioStation> recent)? onHistoryUpdated;
 
   // Auto-reconnect & Watchdog
+  static const MethodChannel _networkChannel = MethodChannel('com.pulseradio.radio_app/network');
   Timer? _reconnectTimer;
   Timer? _watchdogTimer;
   int _reconnectAttempts = 0;
   int _streamGeneration = 0;
-  static const int _maxReconnectAttempts = 12;
+  bool _waitingForNetwork = false;
+  DateTime? _bufferingSince;
+  DateTime? _lastStreamStartAt;
+  DateTime? _lastNetworkResumeAt;
+  DateTime? _lastWaitingProbeAt;
+  static const int _maxReconnectAttempts = 8;
 
   // Sleep Timer
   Timer? _sleepTimer;
@@ -72,6 +79,7 @@ class RadioAudioManager extends ChangeNotifier {
   bool get isPlaying => _isPlaying;
   bool get isBuffering => _isBuffering;
   bool get isPlayingLocalFile => _isPlayingLocalFile;
+  bool get waitingForNetwork => _waitingForNetwork;
   String? get errorMessage => _errorMessage;
   String? get nowPlayingTitle => _nowPlayingTitle;
   double get volume => _volume;
@@ -95,6 +103,7 @@ class RadioAudioManager extends ChangeNotifier {
   }
 
   Future<void> _initAudio() async {
+    _networkChannel.setMethodCallHandler(_handleNetworkCall);
     try {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
@@ -154,8 +163,16 @@ class RadioAudioManager extends ChangeNotifier {
         _isBuffering = state.processingState == ProcessingState.buffering ||
             state.processingState == ProcessingState.loading;
 
+        if (_isBuffering) {
+          _bufferingSince ??= DateTime.now();
+        } else {
+          _bufferingSince = null;
+        }
+
         if (state.playing && state.processingState == ProcessingState.ready) {
           _reconnectAttempts = 0;
+          _waitingForNetwork = false;
+          _bufferingSince = null;
           _errorMessage = null;
           _cancelReconnect();
           _ensureEqLoaded();
@@ -188,14 +205,30 @@ class RadioAudioManager extends ChangeNotifier {
         },
       );
 
-      _watchdogTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-        if (_shouldBePlaying &&
-            !_isPlayingLocalFile &&
-            !_pausedByInterruption &&
-            !_isPlaying &&
-            !_isBuffering &&
-            _reconnectTimer == null &&
-            _currentStation != null) {
+      _watchdogTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+        if (!_shouldBePlaying ||
+            _isPlayingLocalFile ||
+            _pausedByInterruption ||
+            _currentStation == null ||
+            _reconnectTimer != null) {
+          return;
+        }
+        if (_waitingForNetwork) {
+          final now = DateTime.now();
+          if (_lastWaitingProbeAt == null ||
+              now.difference(_lastWaitingProbeAt!) >= const Duration(seconds: 30)) {
+            _lastWaitingProbeAt = now;
+            _probeAndResumeIfOnline();
+          }
+          return;
+        }
+        if (_isBuffering &&
+            _bufferingSince != null &&
+            DateTime.now().difference(_bufferingSince!) >= const Duration(seconds: 15)) {
+          _scheduleReconnect('Stream hung. Reconnecting...');
+          return;
+        }
+        if (!_isPlaying && !_isBuffering) {
           _scheduleReconnect('Refreshing stream...');
         }
       });
@@ -272,6 +305,50 @@ class RadioAudioManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<dynamic> _handleNetworkCall(MethodCall call) async {
+    if (call.method == 'onNetworkRestored') {
+      await _onNetworkRestored();
+    }
+  }
+
+  Future<void> _probeAndResumeIfOnline() async {
+    try {
+      final online = await _networkChannel.invokeMethod<bool>('isNetworkConnected');
+      if (online == true) {
+        await _onNetworkRestored();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _onNetworkRestored() async {
+    if (!_shouldBePlaying || _isPlayingLocalFile || _pausedByInterruption) return;
+    final station = _currentStation;
+    if (station == null) return;
+    if (_isPlaying && !_isBuffering && !_waitingForNetwork) return;
+
+    final now = DateTime.now();
+    // Do not interrupt a fresh handshake that started in the last few seconds.
+    if (!_waitingForNetwork &&
+        _lastStreamStartAt != null &&
+        now.difference(_lastStreamStartAt!) < const Duration(seconds: 5)) {
+      return;
+    }
+    if (_lastNetworkResumeAt != null &&
+        now.difference(_lastNetworkResumeAt!) < const Duration(seconds: 3)) {
+      return;
+    }
+    _lastNetworkResumeAt = now;
+
+    _cancelReconnect();
+    _reconnectAttempts = 0;
+    _waitingForNetwork = false;
+    _errorMessage = 'Network restored. Resuming ${station.name}...';
+    _isBuffering = true;
+    _bufferingSince = now;
+    notifyListeners();
+    await _startStream(station);
+  }
+
   void _cancelReconnect() {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
@@ -282,18 +359,23 @@ class RadioAudioManager extends ChangeNotifier {
     if (_reconnectTimer != null) return;
 
     if (_reconnectAttempts >= _maxReconnectAttempts) {
-      _shouldBePlaying = false;
+      // Keep _shouldBePlaying = true so Android NetworkCallback resumes playback automatically when online.
+      _waitingForNetwork = true;
       _isBuffering = false;
       _isPlaying = false;
-      _errorMessage = 'Stream disconnected. Tap play to retry.';
+      _bufferingSince = null;
+      _lastWaitingProbeAt = DateTime.now();
+      _errorMessage = 'Waiting for network to resume ${_currentStation!.name}...';
       notifyListeners();
       return;
     }
 
     _reconnectAttempts++;
-    final delaySec = (_reconnectAttempts * 2).clamp(2, 12);
+    final delaySec = (_reconnectAttempts * 2).clamp(2, 10);
+    _waitingForNetwork = false;
     _errorMessage = statusMsg;
     _isBuffering = true;
+    _bufferingSince = DateTime.now();
     notifyListeners();
 
     _reconnectTimer = Timer(Duration(seconds: delaySec), () async {
@@ -305,6 +387,8 @@ class RadioAudioManager extends ChangeNotifier {
 
   Future<void> _startStream(RadioStation station) async {
     final gen = ++_streamGeneration;
+    _lastStreamStartAt = DateTime.now();
+    _bufferingSince = _lastStreamStartAt;
     try {
       await _player.stop();
       if (gen != _streamGeneration) return;
@@ -317,22 +401,25 @@ class RadioAudioManager extends ChangeNotifier {
         artUri: station.favicon.isNotEmpty ? Uri.tryParse(station.favicon) : null,
       );
 
-      await _player.setAudioSource(
-        AudioSource.uri(
-          Uri.parse(station.streamUrl),
-          tag: mediaItem,
-        ),
-      );
+      await _player
+          .setAudioSource(
+            AudioSource.uri(
+              Uri.parse(station.streamUrl),
+              tag: mediaItem,
+            ),
+          )
+          .timeout(const Duration(seconds: 12));
       if (gen != _streamGeneration) return;
       await _player.play();
     } catch (e) {
       if (gen != _streamGeneration) return;
       if (_shouldBePlaying && !_pausedByInterruption) {
-        _scheduleReconnect('Reconnecting stream...');
+        _scheduleReconnect('Waiting for network / reconnecting...');
       } else {
         _errorMessage = 'Unable to play stream ($e)';
         _isBuffering = false;
         _isPlaying = false;
+        _bufferingSince = null;
         notifyListeners();
       }
     }
@@ -348,6 +435,7 @@ class RadioAudioManager extends ChangeNotifier {
     _cancelReconnect();
     _abortSleepFadeIfActive();
     _reconnectAttempts = 0;
+    _waitingForNetwork = false;
     _pausedByInterruption = false;
     _isPlayingLocalFile = false;
     _shouldBePlaying = autoPlay;
@@ -355,6 +443,7 @@ class RadioAudioManager extends ChangeNotifier {
     _nowPlayingTitle = null;
     _errorMessage = null;
     _isBuffering = autoPlay;
+    _bufferingSince = autoPlay ? DateTime.now() : null;
     notifyListeners();
 
     if (autoPlay) {
@@ -415,18 +504,24 @@ class RadioAudioManager extends ChangeNotifier {
 
     if (_isPlaying || _shouldBePlaying) {
       _shouldBePlaying = false;
+      _waitingForNetwork = false;
+      _bufferingSince = null;
+      _errorMessage = null;
       _pausedByInterruption = false;
       _cancelReconnect();
       await _player.pause();
     } else {
+      final needsRestart = _waitingForNetwork || _errorMessage != null;
       _abortSleepFadeIfActive();
       _shouldBePlaying = true;
+      _waitingForNetwork = false;
       _pausedByInterruption = false;
       _reconnectAttempts = 0;
       _errorMessage = null;
       if (_isPlayingLocalFile) {
         await _player.play();
-      } else if (_player.processingState == ProcessingState.idle ||
+      } else if (needsRestart ||
+          _player.processingState == ProcessingState.idle ||
           _player.processingState == ProcessingState.completed) {
         await _startStream(_currentStation!);
       } else {
@@ -515,6 +610,7 @@ class RadioAudioManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _networkChannel.setMethodCallHandler(null);
     _cancelReconnect();
     _watchdogTimer?.cancel();
     _sleepTimer?.cancel();

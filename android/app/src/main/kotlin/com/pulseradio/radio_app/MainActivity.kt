@@ -4,6 +4,10 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,8 +22,12 @@ import java.io.File
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.pulseradio.radio_app/alarm"
     private val updaterChannelName = "com.pulseradio.radio_app/updater"
+    private val networkChannelName = "com.pulseradio.radio_app/network"
     private var methodChannel: MethodChannel? = null
     private var updaterChannel: MethodChannel? = null
+    private var networkChannel: MethodChannel? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var pendingAlarmStationId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -143,6 +151,76 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        networkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, networkChannelName)
+        networkChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isNetworkConnected" -> result.success(isCurrentlyOnline())
+                else -> result.notImplemented()
+            }
+        }
+        registerNetworkMonitor()
+    }
+
+    override fun onDestroy() {
+        unregisterNetworkMonitor()
+        super.onDestroy()
+    }
+
+    private fun isCurrentlyOnline(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+        @Suppress("DEPRECATION")
+        return cm.activeNetworkInfo?.isConnected == true
+    }
+
+    private fun registerNetworkMonitor() {
+        unregisterNetworkMonitor()
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        connectivityManager = cm
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                runOnUiThread {
+                    networkChannel?.invokeMethod("onNetworkRestored", true)
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                ) {
+                    runOnUiThread {
+                        networkChannel?.invokeMethod("onNetworkRestored", true)
+                    }
+                }
+            }
+        }
+        networkCallback = callback
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                cm.registerDefaultNetworkCallback(callback)
+            } else {
+                val req = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(req, callback)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterNetworkMonitor() {
+        val cb = networkCallback ?: return
+        try {
+            connectivityManager?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+        }
+        networkCallback = null
     }
 
     private fun scheduleNativeAlarm(epochMs: Long, stationId: String) {
