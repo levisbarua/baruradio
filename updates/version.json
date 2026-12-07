@@ -1,7 +1,7 @@
 {
-  "versionName": "1.1.3",
-  "versionCode": 5,
-  "apkUrl": "https://github.com/levisbarua/baruradio/releases/download/v1.1.3/Baruradio-v1.1.3.apk",
-  "releaseNotes": "Removed the GitHub Source configuration card from Online Updates for a cleaner interface.",
-  "publishedAt": "2026-12-07T05:41:00Z"
+  "versionName": "1.1.4",
+  "versionCode": 6,
+  "apkUrl": "https://github.com/levisbarua/baruradio/releases/download/v1.1.4/Baruradio-v1.1.4.apk",
+  "releaseNotes": "Fixed package parsing error with clean arm64 split-ABI build, auto-resume on network recovery, cleaner Online Updates sheet, and exact APK download completeness checks.",
+  "publishedAt": "2026-12-07T10:06:32Z"
 }
