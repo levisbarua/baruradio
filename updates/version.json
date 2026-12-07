@@ -1,7 +1,7 @@
 {
-  "versionName": "1.1.0",
-  "versionCode": 2,
-  "apkUrl": "https://github.com/levisbarua/baruradio/releases/download/v1.1.0/Baruradio-v1.1.0.apk",
-  "releaseNotes": "Online station directory sync and GitHub Releases in-app APK updater.",
-  "publishedAt": "2026-12-03T04:59:31Z"
+  "versionName": "1.1.1",
+  "versionCode": 3,
+  "apkUrl": "https://github.com/levisbarua/baruradio/releases/download/v1.1.1/Baruradio-v1.1.1.apk",
+  "releaseNotes": "Stability fixes: sleep timer fade race fix, recording generation & stop guards, wake-up alarm double-trigger guard, and automatic install-permission refresh on resume.",
+  "publishedAt": "2026-12-06T16:11:49Z"
 }
