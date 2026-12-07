@@ -233,8 +233,8 @@ void main() {
       final versionJson = jsonDecode(versionFile.readAsStringSync()) as Map<String, dynamic>;
       final manifest = UpdateService.parseVersionManifest(versionJson);
       expect(manifest, isNotNull);
-      expect(manifest!.version.versionName, '1.1.2');
-      expect(manifest.version.versionCode, 4);
+      expect(manifest!.version.versionName, '1.1.3');
+      expect(manifest.version.versionCode, 5);
       expect(manifest.apkUrl, startsWith('https://github.com/levisbarua/baruradio/'));
     });
 

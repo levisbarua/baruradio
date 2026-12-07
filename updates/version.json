@@ -1,7 +1,7 @@
 {
-  "versionName": "1.1.2",
-  "versionCode": 4,
-  "apkUrl": "https://github.com/levisbarua/baruradio/releases/download/v1.1.2/Baruradio-v1.1.2.apk",
-  "releaseNotes": "Auto-resume on network recovery: detects when Wi-Fi or mobile data returns and resumes the exact interrupted station automatically, plus a 12s connect timeout and 15s stuck-buffering recovery watchdog.",
-  "publishedAt": "2026-12-07T05:15:56Z"
+  "versionName": "1.1.3",
+  "versionCode": 5,
+  "apkUrl": "https://github.com/levisbarua/baruradio/releases/download/v1.1.3/Baruradio-v1.1.3.apk",
+  "releaseNotes": "Removed the GitHub Source configuration card from Online Updates for a cleaner interface.",
+  "publishedAt": "2026-12-07T05:41:00Z"
 }
