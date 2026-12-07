@@ -1,7 +1,7 @@
 {
-  "versionName": "1.1.4",
-  "versionCode": 6,
-  "apkUrl": "https://github.com/levisbarua/baruradio/releases/download/v1.1.4/Baruradio-v1.1.4.apk",
-  "releaseNotes": "Fixed package parsing error with clean arm64 split-ABI build, auto-resume on network recovery, cleaner Online Updates sheet, and exact APK download completeness checks.",
-  "publishedAt": "2026-12-07T10:06:32Z"
+  "versionName": "1.2.0",
+  "versionCode": 7,
+  "apkUrl": "https://github.com/levisbarua/baruradio/releases/download/v1.2.0/Baruradio-v1.2.0.apk",
+  "releaseNotes": "Added Music Played song history with station tune-back and track copy, plus Download Audio direct from the player (capture live radio or download MP3/AAC/M4A links straight to Music/Baruradio).",
+  "publishedAt": "2026-12-07T12:53:00Z"
 }
