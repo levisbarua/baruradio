@@ -1,7 +1,7 @@
 {
-  "versionName": "1.1.1",
-  "versionCode": 3,
-  "apkUrl": "https://github.com/levisbarua/baruradio/releases/download/v1.1.1/Baruradio-v1.1.1.apk",
-  "releaseNotes": "Stability fixes: sleep timer fade race fix, recording generation & stop guards, wake-up alarm double-trigger guard, and automatic install-permission refresh on resume.",
-  "publishedAt": "2026-12-06T16:11:49Z"
+  "versionName": "1.1.2",
+  "versionCode": 4,
+  "apkUrl": "https://github.com/levisbarua/baruradio/releases/download/v1.1.2/Baruradio-v1.1.2.apk",
+  "releaseNotes": "Auto-resume on network recovery: detects when Wi-Fi or mobile data returns and resumes the exact interrupted station automatically, plus a 12s connect timeout and 15s stuck-buffering recovery watchdog.",
+  "publishedAt": "2026-12-07T05:15:56Z"
 }
